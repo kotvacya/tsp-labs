@@ -27,7 +27,9 @@ def grpc_server():
 
 @pytest.mark.asyncio
 async def test_grpc_direct_rpc_calls(grpc_server):
-    async with grpc.aio.insecure_channel(grpc_server) as channel:
+    async with grpc.aio.insecure_channel(
+        grpc_server, options=[("grpc.enable_http_proxy", 0)]
+    ) as channel:
         stub = benchmark_pb2_grpc.BenchmarkComputeServiceStub(channel)
 
         health_resp = await stub.HealthCheck(benchmark_pb2.HealthRequest())
@@ -74,6 +76,15 @@ async def test_grpc_direct_rpc_calls(grpc_server):
         assert resp.experiment_id == 101
         assert resp.status == "FINISHED"
         assert len(resp.results) == 2
+
+        # Проверка потокового стриминга прогресса ExecuteBenchmarkStream
+        stream_events = [ev async for ev in stub.ExecuteBenchmarkStream(req)]
+        event_types = [ev.event_type for ev in stream_events]
+        assert "MODEL_STARTED" in event_types
+        assert event_types.count("SAMPLE_DONE") == 4  # 2 models * 2 samples
+        assert event_types.count("MODEL_FINISHED") == 2
+        assert event_types[-1] == "BENCHMARK_FINISHED"
+        assert stream_events[-1].final_response.status == "FINISHED"
 
         res_tiny = resp.results[0]
         assert res_tiny.model_id == 1
@@ -152,7 +163,7 @@ async def test_full_experiment_run_and_leaderboard_flow(client: AsyncClient, db_
     assert exp_data["model_runs"][0]["mean_rmse"] is None
 
     run_res = await client.post(
-        f"/api/v1/experiments/{exp_id}/run?max_samples=3",
+        f"/api/v1/experiments/{exp_id}/run?max_samples=3&async_mode=false",
         headers=headers,
     )
     assert run_res.status_code == 200
@@ -183,7 +194,7 @@ async def test_full_experiment_run_and_leaderboard_flow(client: AsyncClient, db_
     assert count_after_first_run > 0
 
     rerun_res = await client.post(
-        f"/api/v1/experiments/{exp_id}/run?max_samples=3",
+        f"/api/v1/experiments/{exp_id}/run?max_samples=3&async_mode=false",
         headers=headers,
     )
     assert rerun_res.status_code == 200

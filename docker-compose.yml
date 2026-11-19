@@ -16,6 +16,20 @@ services:
       timeout: 3s
       retries: 5
 
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: guest
+      RABBITMQ_DEFAULT_PASS: guest
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
   grpc-compute:
     build:
       context: .
@@ -42,11 +56,14 @@ services:
       SECRET_KEY: ${SECRET_KEY:-insecure-docker-secret-key-change-in-production}
       GRPC_COMPUTE_HOST: grpc-compute
       GRPC_COMPUTE_PORT: 50051
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/
     volumes:
       - ./data:/app/data:ro
       - ./checkpoints:/app/checkpoints:ro
     depends_on:
       db:
+        condition: service_healthy
+      rabbitmq:
         condition: service_healthy
       grpc-compute:
         condition: service_started

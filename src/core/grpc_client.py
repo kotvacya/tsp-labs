@@ -15,11 +15,12 @@ class GrpcComputeClient:
         self.host = host or settings.GRPC_COMPUTE_HOST
         self.port = port or settings.GRPC_COMPUTE_PORT
         self.target = f"{self.host}:{self.port}"
+        self._channel_options = [("grpc.enable_http_proxy", 0)]
 
     async def health_check(self) -> dict[str, str]:
         """Проверка доступности gRPC сервера вычислений."""
         try:
-            async with grpc.aio.insecure_channel(self.target) as channel:
+            async with grpc.aio.insecure_channel(self.target, options=self._channel_options) as channel:
                 stub = benchmark_pb2_grpc.BenchmarkComputeServiceStub(channel)
                 resp = await stub.HealthCheck(benchmark_pb2.HealthRequest(), timeout=5.0)
                 return {
@@ -34,8 +35,8 @@ class GrpcComputeClient:
                 message=f"Compute Service unavailable on {self.target}: {e.details() or e.code().name}",
             )
 
-    async def execute_benchmark(
-        self,
+    @staticmethod
+    def _build_benchmark_request(
         experiment_id: int,
         dataset_id: int,
         dataset_name: str,
@@ -43,8 +44,7 @@ class GrpcComputeClient:
         models: List[dict],
         samples: List[dict],
         max_samples: int = 20,
-    ) -> benchmark_pb2.BenchmarkResponse:
-        """Отправка задачи бенчмаркинга в gRPC вычислительный сервис."""
+    ) -> benchmark_pb2.BenchmarkRequest:
         proto_models = [
             benchmark_pb2.ModelExecutionConfig(
                 model_id=m["id"],
@@ -65,7 +65,7 @@ class GrpcComputeClient:
             for s in samples
         ]
 
-        req = benchmark_pb2.BenchmarkRequest(
+        return benchmark_pb2.BenchmarkRequest(
             experiment_id=experiment_id,
             dataset_id=dataset_id,
             dataset_name=dataset_name,
@@ -75,12 +75,65 @@ class GrpcComputeClient:
             max_samples=max_samples,
         )
 
+    async def execute_benchmark(
+        self,
+        experiment_id: int,
+        dataset_id: int,
+        dataset_name: str,
+        dataset_storage_dir: str,
+        models: List[dict],
+        samples: List[dict],
+        max_samples: int = 20,
+    ) -> benchmark_pb2.BenchmarkResponse:
+        """Отправка задачи бенчмаркинга в gRPC вычислительный сервис."""
+        req = self._build_benchmark_request(
+            experiment_id=experiment_id,
+            dataset_id=dataset_id,
+            dataset_name=dataset_name,
+            dataset_storage_dir=dataset_storage_dir,
+            models=models,
+            samples=samples,
+            max_samples=max_samples,
+        )
+
         try:
-            async with grpc.aio.insecure_channel(self.target) as channel:
+            async with grpc.aio.insecure_channel(self.target, options=self._channel_options) as channel:
                 stub = benchmark_pb2_grpc.BenchmarkComputeServiceStub(channel)
-                # Таймаут на время выполнения вычислений
                 resp = await stub.ExecuteBenchmark(req, timeout=600.0)
                 return resp
+        except grpc.RpcError as e:
+            raise AppException(
+                status_code=502,
+                message=f"gRPC Compute Error ({e.code().name}): {e.details() or 'Remote error'}",
+            )
+
+    async def execute_benchmark_stream(
+        self,
+        experiment_id: int,
+        dataset_id: int,
+        dataset_name: str,
+        dataset_storage_dir: str,
+        models: List[dict],
+        samples: List[dict],
+        max_samples: int = 20,
+    ):
+        """Потоковая отправка задачи бенчмаркинга в gRPC сервис с получением событий прогресса."""
+        req = self._build_benchmark_request(
+            experiment_id=experiment_id,
+            dataset_id=dataset_id,
+            dataset_name=dataset_name,
+            dataset_storage_dir=dataset_storage_dir,
+            models=models,
+            samples=samples,
+            max_samples=max_samples,
+        )
+
+        try:
+            async with grpc.aio.insecure_channel(self.target, options=self._channel_options) as channel:
+                stub = benchmark_pb2_grpc.BenchmarkComputeServiceStub(channel)
+                call = stub.ExecuteBenchmarkStream(req, timeout=600.0)
+                async for event in call:
+                    yield event
         except grpc.RpcError as e:
             raise AppException(
                 status_code=502,
@@ -111,7 +164,7 @@ class GrpcComputeClient:
         )
 
         try:
-            async with grpc.aio.insecure_channel(self.target) as channel:
+            async with grpc.aio.insecure_channel(self.target, options=self._channel_options) as channel:
                 stub = benchmark_pb2_grpc.BenchmarkComputeServiceStub(channel)
                 resp = await stub.PredictSingleImage(req, timeout=30.0)
                 return resp

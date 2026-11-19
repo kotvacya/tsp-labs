@@ -40,6 +40,11 @@ class BenchmarkComputeServiceStub:
                 request_serializer=benchmark__pb2.BenchmarkRequest.SerializeToString,
                 response_deserializer=benchmark__pb2.BenchmarkResponse.FromString,
                 _registered_method=True)
+        self.ExecuteBenchmarkStream = channel.unary_stream(
+                '/benchmark.BenchmarkComputeService/ExecuteBenchmarkStream',
+                request_serializer=benchmark__pb2.BenchmarkRequest.SerializeToString,
+                response_deserializer=benchmark__pb2.BenchmarkProgressEvent.FromString,
+                _registered_method=True)
         self.PredictSingleImage = channel.unary_unary(
                 '/benchmark.BenchmarkComputeService/PredictSingleImage',
                 request_serializer=benchmark__pb2.SingleImagePredictRequest.SerializeToString,
@@ -58,6 +63,13 @@ class BenchmarkComputeServiceServicer:
 
     def ExecuteBenchmark(self, request, context):
         """Выполнение бенчмарка моделей на датасете
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ExecuteBenchmarkStream(self, request, context):
+        """Выполнение бенчмарка со стримингом прогресса в реальном времени
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -84,6 +96,11 @@ def add_BenchmarkComputeServiceServicer_to_server(servicer, server):
                     servicer.ExecuteBenchmark,
                     request_deserializer=benchmark__pb2.BenchmarkRequest.FromString,
                     response_serializer=benchmark__pb2.BenchmarkResponse.SerializeToString,
+            ),
+            'ExecuteBenchmarkStream': grpc.unary_stream_rpc_method_handler(
+                    servicer.ExecuteBenchmarkStream,
+                    request_deserializer=benchmark__pb2.BenchmarkRequest.FromString,
+                    response_serializer=benchmark__pb2.BenchmarkProgressEvent.SerializeToString,
             ),
             'PredictSingleImage': grpc.unary_unary_rpc_method_handler(
                     servicer.PredictSingleImage,
@@ -124,6 +141,33 @@ class BenchmarkComputeService:
             '/benchmark.BenchmarkComputeService/ExecuteBenchmark',
             benchmark__pb2.BenchmarkRequest.SerializeToString,
             benchmark__pb2.BenchmarkResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ExecuteBenchmarkStream(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_stream(
+            request,
+            target,
+            '/benchmark.BenchmarkComputeService/ExecuteBenchmarkStream',
+            benchmark__pb2.BenchmarkRequest.SerializeToString,
+            benchmark__pb2.BenchmarkProgressEvent.FromString,
             options,
             channel_credentials,
             insecure,

@@ -88,7 +88,7 @@ class ModelBenchmarkRunner:
 
         raise ValueError(f"Неизвестная или неподдерживаемая архитектура: {architecture}")
 
-    def run_model_on_samples(
+    def iter_model_on_samples(
         self,
         model_id: int,
         model_name: str,
@@ -97,18 +97,17 @@ class ModelBenchmarkRunner:
         weights_rel_path: str,
         dataset_storage_dir: str,
         samples: List[Tuple[int, str, str]],
-    ) -> Dict[str, Any]:
-        """Прогон нейросетевой модели по сэмплам датасета с расчетом метрик глубины."""
+    ):
+        """Пошаговый прогон нейросетевой модели с генерацией событий прогресса по каждому кадру."""
         dataset_dir = self.root_dir / dataset_storage_dir
+        total_samples = len(samples)
 
-        try:
-            model_instance = self._get_or_load_model(architecture, backbone, weights_rel_path)
-        except Exception as e:
+        def fail_result(msg: str) -> Dict[str, Any]:
             return {
                 "model_id": model_id,
                 "model_name": model_name,
                 "run_status": "FAILED",
-                "error_message": f"Ошибка загрузки модели: {e}",
+                "error_message": msg,
                 "mean_rmse": 0.0,
                 "mean_silog": 0.0,
                 "mean_absrel": 0.0,
@@ -117,44 +116,33 @@ class ModelBenchmarkRunner:
                 "sample_metrics": [],
             }
 
+        try:
+            model_instance = self._get_or_load_model(architecture, backbone, weights_rel_path)
+        except Exception as e:
+            yield {"type": "done", "result": fail_result(f"Ошибка загрузки модели: {e}")}
+            return
+
         crop = "nyu" if "nyu" in str(dataset_dir).lower() else "garg"
         max_d = 80.0 if "kitti" in str(dataset_dir).lower() else 10.0
 
         sample_results = []
         rmses, silogs, absrels, deltas, latencies = [], [], [], [], []
 
-        for sample_idx, rgb_rel, gt_rel in samples:
+        for idx_num, (sample_idx, rgb_rel, gt_rel) in enumerate(samples, start=1):
             rgb_full = dataset_dir / rgb_rel
             gt_full = dataset_dir / gt_rel
 
             if not rgb_full.exists():
-                return {
-                    "model_id": model_id,
-                    "model_name": model_name,
-                    "run_status": "FAILED",
-                    "error_message": f"Файл изображения не найден: {rgb_full}",
-                    "mean_rmse": 0.0,
-                    "mean_silog": 0.0,
-                    "mean_absrel": 0.0,
-                    "mean_delta_1": 0.0,
-                    "avg_inference_time_ms": 0.0,
-                    "sample_metrics": [],
-                }
+                yield {"type": "done", "result": fail_result(f"Файл изображения не найден: {rgb_full}")}
+                return
 
             gt_depth = load_depth_map(gt_full)
             if gt_depth is None:
-                return {
-                    "model_id": model_id,
-                    "model_name": model_name,
-                    "run_status": "FAILED",
-                    "error_message": f"Файл GT карты глубины не найден или поврежден: {gt_full}",
-                    "mean_rmse": 0.0,
-                    "mean_silog": 0.0,
-                    "mean_absrel": 0.0,
-                    "mean_delta_1": 0.0,
-                    "avg_inference_time_ms": 0.0,
-                    "sample_metrics": [],
+                yield {
+                    "type": "done",
+                    "result": fail_result(f"Файл GT карты глубины не найден или поврежден: {gt_full}"),
                 }
+                return
 
             t0 = time.perf_counter()
 
@@ -169,46 +157,69 @@ class ModelBenchmarkRunner:
             gt_tensor = torch.from_numpy(gt_depth)
             m_raw = compute_depth_metrics(pred_tensor, gt_tensor, crop_type=crop, max_depth=max_d)
 
-            metrics = {
+            sample_metric = {
+                "sample_index": sample_idx,
                 "rmse": float(m_raw["RMSE"]),
                 "silog": float(m_raw["SILog"]),
                 "abs_rel": float(m_raw["AbsRel"]),
                 "delta_1": float(m_raw["delta1"]),
+                "inference_time_ms": infer_ms,
             }
 
-            sample_results.append({
-                "sample_index": sample_idx,
-                "rmse": metrics["rmse"],
-                "silog": metrics["silog"],
-                "abs_rel": metrics["abs_rel"],
-                "delta_1": metrics["delta_1"],
-                "inference_time_ms": infer_ms,
-            })
-
-            rmses.append(metrics["rmse"])
-            silogs.append(metrics["silog"])
-            absrels.append(metrics["abs_rel"])
-            deltas.append(metrics["delta_1"])
+            sample_results.append(sample_metric)
+            rmses.append(sample_metric["rmse"])
+            silogs.append(sample_metric["silog"])
+            absrels.append(sample_metric["abs_rel"])
+            deltas.append(sample_metric["delta_1"])
             latencies.append(infer_ms)
 
-        mean_rmse = float(np.mean(rmses)) if rmses else 0.0
-        mean_silog = float(np.mean(silogs)) if silogs else 0.0
-        mean_absrel = float(np.mean(absrels)) if absrels else 0.0
-        mean_delta_1 = float(np.mean(deltas)) if deltas else 0.0
-        avg_latency = float(np.mean(latencies)) if latencies else 0.0
+            yield {
+                "type": "sample",
+                "completed": idx_num,
+                "total": total_samples,
+                "sample_metric": sample_metric,
+            }
 
-        return {
-            "model_id": model_id,
-            "model_name": model_name,
-            "run_status": "COMPLETED",
-            "error_message": "",
-            "mean_rmse": mean_rmse,
-            "mean_silog": mean_silog,
-            "mean_absrel": mean_absrel,
-            "mean_delta_1": mean_delta_1,
-            "avg_inference_time_ms": avg_latency,
-            "sample_metrics": sample_results,
+        yield {
+            "type": "done",
+            "result": {
+                "model_id": model_id,
+                "model_name": model_name,
+                "run_status": "COMPLETED",
+                "error_message": "",
+                "mean_rmse": float(np.mean(rmses)) if rmses else 0.0,
+                "mean_silog": float(np.mean(silogs)) if silogs else 0.0,
+                "mean_absrel": float(np.mean(absrels)) if absrels else 0.0,
+                "mean_delta_1": float(np.mean(deltas)) if deltas else 0.0,
+                "avg_inference_time_ms": float(np.mean(latencies)) if latencies else 0.0,
+                "sample_metrics": sample_results,
+            },
         }
+
+    def run_model_on_samples(
+        self,
+        model_id: int,
+        model_name: str,
+        architecture: str,
+        backbone: str,
+        weights_rel_path: str,
+        dataset_storage_dir: str,
+        samples: List[Tuple[int, str, str]],
+    ) -> Dict[str, Any]:
+        """Прогон нейросетевой модели по сэмплам датасета с расчетом метрик глубины."""
+        final_res: Dict[str, Any] = {}
+        for event in self.iter_model_on_samples(
+            model_id=model_id,
+            model_name=model_name,
+            architecture=architecture,
+            backbone=backbone,
+            weights_rel_path=weights_rel_path,
+            dataset_storage_dir=dataset_storage_dir,
+            samples=samples,
+        ):
+            if event["type"] == "done":
+                final_res = event["result"]
+        return final_res
 
     def predict_single_image(
         self,
