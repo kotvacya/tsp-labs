@@ -1,6 +1,7 @@
 import base64
 from fastapi import APIRouter, Depends, File, Query, Response, UploadFile, status
 from src.api.deps import get_current_user, get_model_service, require_role
+from src.core.broker import get_broker
 from src.core.exceptions import BadRequestException
 from src.core.grpc_client import get_grpc_client
 from src.models import User
@@ -41,6 +42,16 @@ async def create_model(
     model_service: NeuralModelService = Depends(get_model_service),
 ) -> NeuralModelResponse:
     model = await model_service.create_model(req)
+    await get_broker().publish_event(
+        event_type="model.created",
+        user_id=current_user.id,
+        payload={
+            "model_id": model.id,
+            "model_name": model.name,
+            "architecture": model.architecture,
+            "backbone": model.backbone,
+        },
+    )
     return NeuralModelResponse.model_validate(model)
 
 
@@ -111,6 +122,21 @@ async def predict_model_depth(
 
     if not resp.success:
         raise BadRequestException(f"Ошибка инференса модели: {resp.error_message}")
+
+    await get_broker().publish_event(
+        event_type="model.predicted",
+        user_id=current_user.id,
+        payload={
+            "model_id": model_id,
+            "model_name": model.name,
+            "filename": file.filename or "image",
+            "width": resp.width,
+            "height": resp.height,
+            "min_depth_meters": round(resp.min_depth, 3),
+            "max_depth_meters": round(resp.max_depth, 3),
+            "inference_time_ms": round(resp.inference_time_ms, 1),
+        },
+    )
 
     if as_image:
         return Response(

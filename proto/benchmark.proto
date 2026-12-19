@@ -7,6 +7,9 @@ service BenchmarkComputeService {
   // Выполнение бенчмарка моделей на датасете
   rpc ExecuteBenchmark (BenchmarkRequest) returns (BenchmarkResponse);
 
+  // Выполнение бенчмарка со стримингом прогресса в реальном времени
+  rpc ExecuteBenchmarkStream (BenchmarkRequest) returns (stream BenchmarkProgressEvent);
+
   // Одиночный инференс произвольного изображения
   rpc PredictSingleImage (SingleImagePredictRequest) returns (SingleImagePredictResponse);
 
@@ -100,4 +103,20 @@ message BenchmarkResponse {
   string status = 2; // "FINISHED", "FAILED", "PARTIAL"
   double total_duration_seconds = 3;
   repeated ModelExecutionResult results = 4;
+}
+
+// Событие прогресса выполнения бенчмарка в реальном времени (Server Streaming)
+message BenchmarkProgressEvent {
+  int32 experiment_id = 1;
+  string event_type = 2; // "MODEL_STARTED", "SAMPLE_DONE", "MODEL_FINISHED", "MODEL_FAILED", "BENCHMARK_FINISHED"
+  int32 model_id = 3;
+  string model_name = 4;
+  int32 model_index = 5;
+  int32 total_models = 6;
+  int32 completed_samples = 7;
+  int32 total_samples = 8;
+  string message = 9;
+  SampleMetricResult latest_sample = 10;
+  ModelExecutionResult model_result = 11;
+  BenchmarkResponse final_response = 12;
 }

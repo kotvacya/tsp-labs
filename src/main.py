@@ -9,6 +9,7 @@ from src.api.v1.datasets import router as datasets_router
 from src.api.v1.experiments import router as experiments_router
 from src.api.v1.models import router as models_router
 from src.config import settings
+from src.core.broker import get_broker
 from src.core.exceptions import AppException
 from src.core.seed import seed_initial_data
 from src.database import AsyncSessionLocal
@@ -22,12 +23,13 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         print(f"Warning: database seed skipped or failed: {e}")
     yield
+    await get_broker().close()
 
 
 app = FastAPI(
     title=settings.APP_TITLE,
     version=settings.APP_VERSION,
-    description="REST API for Deep Learning Neural Depth Benchmark System (Lab 2 & 3)",
+    description="REST API for Deep Learning Neural Depth Benchmark System (Lab 2, 3 & 4)",
     lifespan=lifespan,
 )
 

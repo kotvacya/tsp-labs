@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, Query, status
 from src.api.deps import get_dataset_service, require_role
+from src.core.broker import get_broker
 from src.models import User
 from src.schemas.dataset import DatasetCreateRequest, DatasetResponse
 from src.services.dataset_service import DatasetService
@@ -33,4 +34,13 @@ async def create_dataset(
     dataset_service: DatasetService = Depends(get_dataset_service),
 ) -> DatasetResponse:
     dataset = await dataset_service.create_dataset(user_id=operator.id, req=req)
+    await get_broker().publish_event(
+        event_type="dataset.created",
+        user_id=operator.id,
+        payload={
+            "dataset_id": dataset.id,
+            "dataset_name": dataset.name,
+            "total_samples": dataset.total_samples,
+        },
+    )
     return DatasetResponse.model_validate(dataset)

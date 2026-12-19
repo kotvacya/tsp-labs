@@ -1,4 +1,5 @@
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query, Response, status
+from fastapi.responses import JSONResponse
 from src.api.deps import get_benchmark_service, get_current_user
 from src.core.grpc_client import get_grpc_client
 from src.models import User
@@ -71,9 +72,25 @@ async def create_experiment(
 async def run_experiment(
     experiment_id: int,
     max_samples: int = Query(default=20, ge=1, le=1000, description="Max samples to evaluate"),
+    async_mode: bool = Query(
+        default=True,
+        description="Асинхронный запуск через очередь RabbitMQ (true) или синхронный gRPC (false)",
+    ),
     current_user: User = Depends(get_current_user),
     benchmark_service: BenchmarkExperimentService = Depends(get_benchmark_service),
-) -> ExperimentDetailResponse:
-    """Запуск вычисления бенчмарка моделей на датасете через gRPC Compute Service."""
+) -> ExperimentDetailResponse | Response:
+    """Запуск вычисления бенчмарка моделей: постановка задачи в RabbitMQ или прямой gRPC-вызов."""
+    if async_mode:
+        exp = await benchmark_service.queue_experiment(
+            experiment_id=experiment_id,
+            user_id=current_user.id,
+            max_samples=max_samples,
+        )
+        dto = ExperimentDetailResponse.model_validate(exp)
+        return JSONResponse(
+            status_code=status.HTTP_202_ACCEPTED,
+            content=dto.model_dump(mode="json"),
+        )
+
     exp = await benchmark_service.run_experiment(experiment_id=experiment_id, max_samples=max_samples)
     return ExperimentDetailResponse.model_validate(exp)
